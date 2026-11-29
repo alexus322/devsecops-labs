@@ -1,0 +1,85 @@
+[1mdiff --git a/backend/app.py b/backend/app.py[m
+[1mindex dc8594c..390e4f7 100644[m
+[1m--- a/backend/app.py[m
+[1m+++ b/backend/app.py[m
+[36m@@ -1,7 +1,7 @@[m
+ import os[m
+ from pathlib import Path[m
+ [m
+[31m-from flask import Flask, g, redirect, render_template, request, session[m
+[32m+[m[32mfrom flask import Flask, abort, g, redirect, render_template, request, session[m
+ [m
+ from . import database[m
+ from .config import DEMO_GITHUB_TOKEN, FLASK_SECRET_KEY[m
+[36m@@ -22,6 +22,16 @@[m [mdef create_app(test_config=None):[m
+     app.config["DEMO_GITHUB_TOKEN"] = DEMO_GITHUB_TOKEN[m
+     database.init_app(app)[m
+ [m
+[32m+[m[32m    @app.after_request[m
+[32m+[m[32m    def security_headers(response):[m
+[32m+[m[32m        response.headers["Content-Security-Policy"] = ([m
+[32m+[m[32m            "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"[m
+[32m+[m[32m        )[m
+[32m+[m[32m        response.headers["X-Content-Type-Options"] = "nosniff"[m
+[32m+[m[32m        response.headers["X-Frame-Options"] = "DENY"[m
+[32m+[m[32m        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"[m
+[32m+[m[32m        return response[m
+[32m+[m
+     @app.get("/")[m
+     def index():[m
+         posts = database.get_db().cursor().execute("SELECT id, title, content FROM posts ORDER BY id").fetchall()[m
+[36m@@ -41,6 +51,7 @@[m [mdef create_app(test_config=None):[m
+             if user:[m
+                 session["user_id"] = user[0][m
+                 session["username"] = user[1][m
+[32m+[m[32m                session["role"] = user[2][m
+                 return redirect("/")[m
+             error = "Неверные учётные данные"[m
+         return render_template("login.html", error=error)[m
+[36m@@ -81,7 +92,11 @@[m [mdef create_app(test_config=None):[m
+ [m
+     @app.get("/profile")[m
+     def profile():[m
+[31m-        user_id = request.args.get("id", "1")[m
+[32m+[m[32m        if "user_id" not in session:[m
+[32m+[m[32m            abort(401)[m
+[32m+[m[32m        user_id = request.args.get("id", default=session["user_id"], type=int)[m
+[32m+[m[32m        if user_id != session["user_id"] and session.get("role") != "admin":[m
+[32m+[m[32m            abort(403)[m
+         mark = database.placeholder()[m
+         user = database.get_db().cursor().execute([m
+             f"SELECT id, username, email, role, secret_note FROM users WHERE id = {mark}",[m
+[1mdiff --git a/frontend/templates/base.html b/frontend/templates/base.html[m
+[1mindex 3581b1a..0029da3 100644[m
+[1m--- a/frontend/templates/base.html[m
+[1m+++ b/frontend/templates/base.html[m
+[36m@@ -12,7 +12,7 @@[m
+   <nav>[m
+     <a href="/search">Поиск</a>[m
+     <a href="/comments">Комментарии</a>[m
+[31m-    <a href="/profile?id=2">Профиль</a>[m
+[32m+[m[32m    <a href="/profile">Профиль</a>[m
+     {% if session.get('username') %}[m
+       <a href="/logout">Выход ({{ session['username'] }})</a>[m
+     {% else %}[m
+[1mdiff --git a/tests/test_app.py b/tests/test_app.py[m
+[1mindex a85cf1b..5f1c098 100644[m
+[1m--- a/tests/test_app.py[m
+[1m+++ b/tests/test_app.py[m
+[36m@@ -41,10 +41,36 @@[m [mdef test_search_treats_quote_as_text(client):[m
+     assert "Правило лаборатории" not in response.get_data(as_text=True)[m
+ [m
+ [m
+[31m-def test_profile_is_available_without_authentication(client):[m
+[31m-    response = client.get("/profile?id=1")[m
+[32m+[m[32mdef login(client, username, password):[m
+[32m+[m[32m    return client.post("/login", data={"username": username, "password": password})[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_profile_requires_login(client):[m
+[32m+[m[32m    assert client.get("/profile?id=1").status_code == 401[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef test_student_cannot_read_foreign_profile(client):[m
+[32m+[m[32m    login(client, "student", "student123")[m
+[32m+[m[32m    assert client.get("/profile?id
